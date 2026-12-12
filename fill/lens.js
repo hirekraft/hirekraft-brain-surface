@@ -17,7 +17,7 @@ import { installPlain, plainWords } from "./plain.js?v=2026-10-27-mail-views";
 import { fmtDate, zone, ownZone, TZ_KEY } from "./dates.js?v=2026-10-22-dates";
 import { removeControl, readChooser } from "./sources.js?v=2026-11-14-day-one-fixes-3"; // remove a source, choose how older mail is read (seat sources-basics)
 import { readSources, drawDrives, drawOrganize, drawGroup } from "./brainview.js?v=2026-11-14-day-one-fixes-3"; // Brain and Drives made legible (seat brain-and-drives, decision 1030); drawGroup for the engine room's pages (seat brain-tab-room)
-import { initRoom, drawRoom, openPage as roomPage, closePage as roomClose, pageOpen as roomPageOpen } from "./brainroom.js?v=2026-11-19-foundation-hygiene-2"; // the Brain tab's running view (seat brain-tab-room, decision 1086)
+import { initRoom, drawRoom, openPage as roomPage, closePage as roomClose, pageOpen as roomPageOpen } from "./brainroom.js?v=2026-12-12-fix-four-bugs"; // the Brain tab's running view (seat brain-tab-room, decision 1086)
 function srcDeps() { return { sb, el, escape, badgeLine, fmtWindow, refreshBrain, readEstimate }; }
 // BRAIN AND DRIVES FROM ONE READING (seat brain-and-drives, 2026-10-28, decision 1030): sources_view, asked once per brain
 // reading (fresh) and shared by the counts, the Sources list, the count under Brain's heading and the Drives tab.
@@ -3142,7 +3142,7 @@ document.addEventListener("click", (e) => {
 
 // FILES ADDED WITH THE QUESTION (seat add-files, 2026-10-13): box.js hands them over with the question; they go to
 // lens-ask with it, are named under her question here, and the answer says what was read. Nothing keeps them here.
-async function ask(question, files) {
+async function ask(question, files, into) {   // into: keep the turn in that chat (keepTurn), e.g. the Credit badge's one chat
   const q = (question ?? "").trim();
   if (!q || asking) return;
   const added = Array.isArray(files) ? files : [];
@@ -3220,7 +3220,7 @@ async function ask(question, files) {
     lastAsked = q;
     if (workOrder) workOrderTurns.push({ q, a: String(body.answer || body.state_reason || (body.draft && body.draft.text) || '').slice(0, 1500) });
     // A plan is kept with its answer after Go (runPlan), not on its own.
-    if (body.state !== "plan") await keepTurn(slot, q, body);
+    if (body.state !== "plan") await keepTurn(slot, q, body, into);
   } catch (e) {
     askProblem(slot, `The brain could not be reached. ${plainWords(String(e?.message ?? e ?? ""))}`);
   } finally {
@@ -3825,7 +3825,7 @@ const connectedCount = () => (shape?.groups ?? []).reduce((n, g) => n + (g.count
 // IS SHE STILL IN SETUP? One promise, settled once by the opening below (true: Getting Started is the page; false: the Tool is open).
 // A function declaration, so whatever calls it first finds it (seat ready-alive 2026-11-14).
 function setupGate() { if (!window.toolSetupGate) { let res; const p = new Promise((r) => { res = r; }); window.toolSetupGate = { p, res }; } return window.toolSetupGate; }
-const READY_JS = './ready.js?v=2026-11-19-foundation-hygiene-2';   // seat getting-ready-screen; token seat setup-screens-2
+const READY_JS = './ready.js?v=2026-12-12-fix-four-bugs';   // seat getting-ready-screen; token seat setup-screens-2
 let readyMod = null;
 // THE FRONT DOOR, How Verrandi Works (fill/setup.js, seat setup-front-door): from #how and the Brain at any time. Get started
 // opens Getting started at step 1; someone who is not the owner sees it without prices or Get started.
@@ -3836,7 +3836,7 @@ const readyCtx = () => ({ sb, el, $, askBody, ask: (q) => ask(q), isOwner: () =>
 const readyGate = () => import(READY_JS).then((G) => { readyMod = G; return G.notReady(readyCtx()); }).catch(() => false);
 // SETTINGS (seat setup-screens-2, decision 1138): after Ready, the same page becomes Settings (fill/settings.js, #s-settings,
 // #settings). The masthead carries one link: Getting started until Ready, Settings after (settings.js mastLink).
-const SETTINGS_JS = './settings.js?v=2026-11-19-foundation-hygiene-2';
+const SETTINGS_JS = './settings.js?v=2026-12-12-fix-four-bugs';
 let settingsMod = null;
 const setupLink = (notReady) => import(SETTINGS_JS).then((M) => M.mastLink(readyCtx(), notReady)).catch(() => { /* the Brain button still leads back */ });
 async function routeOnState(mode) {
@@ -3993,14 +3993,35 @@ function drawEngine(st) {
   svg.append(ring('engine-bg'), ring('engine-fg', (94.2 * done / 4).toFixed(1) + ' 95'));
   const t = el('span', 'engine-t');
   const w = el('b'); w.textContent = 'Brain ' + String.fromCharCode(183) + ' ' + st.word;
-  const sm = el('small'); sm.textContent = st.kind === 'ready' ? 'Everything you chose is understood' : st.kind === 'stopped' ? 'Answers are not reliable until it is fixed' : 'Not ready yet ' + String.fromCharCode(183) + ' answers may be incomplete';
+  // A connection that needs her is not the Tool half running (seat fix-four-bugs, go#4): while every step is done, the button
+  // and the line under the tabs name what needs her and nothing else.
+  const onlyNeeds = st.kind === 'needs' && st.learning === false;
+  const sm = el('small'); sm.textContent = st.kind === 'ready' ? 'Everything you chose is understood' : st.kind === 'stopped' ? 'Answers are not reliable until it is fixed' : onlyNeeds ? (st.need === 1 ? 'One connection needs you' : st.need + ' connections need you') : 'Not ready yet ' + String.fromCharCode(183) + ' answers may be incomplete';
   t.append(w, sm);
   b.replaceChildren(svg, t);
   b.setAttribute('aria-label', 'Your brain: ' + st.word + '. ' + sm.textContent + '. Open your Brain');
   let line = $('#brain-banner');
   if (!line) { line = el('p', 'brain-banner'); line.id = 'brain-banner'; line.setAttribute('role', 'status'); $('#tabs')?.insertAdjacentElement('afterend', line); }
   line.hidden = st.kind === 'ready';
-  if (st.kind !== 'ready') {
+  if (st.kind === 'needs') {
+    // seat fix-four-bugs (go#4): name each connection that needs her, in the Brain's own words, with the way to it. The press that
+    // fixes it stays on the Brain (her press, never the Tool's). The learning sentence follows only while a step is still not done.
+    const GRP = { email: 'Mail', drives: 'Drive', calendar: 'Calendar', contacts: 'Contacts', systems: 'Systems', loose: 'Loose files' };
+    const lead = el('b'); lead.textContent = st.need === 1 ? 'One connection needs you:' : st.need + ' connections need you:';
+    // each piece its own node, so words.js puts the Tool's words (the place, the Brain's line) in her language and leaves the name as written
+    const parts = [];
+    for (const it of (st.items || [])) {
+      parts.push(document.createTextNode(' '));
+      if (GRP[it.grp]) { const g = el('span'); g.textContent = GRP[it.grp]; parts.push(g); }
+      if (it.name) { const n = el('span'); n.setAttribute('translate', 'no'); n.textContent = ' (' + it.name + ')'; parts.push(n); }
+      if (it.line) { const l = el('span'); l.textContent = it.line; parts.push(document.createTextNode(': '), l); }
+      parts.push(document.createTextNode('.'));
+    }
+    const go = el('button', 'brain-banner-go'); go.type = 'button'; go.textContent = 'Fix It on the Brain';
+    go.addEventListener('click', () => { userMoved = true; goTab('brain'); });
+    const rest = el('span'); rest.textContent = st.learning ? 'Your Tool is also still learning, so answers that count, total or compare will be incomplete until it is ready.' : 'Everything else is working.';
+    line.replaceChildren(lead, ...parts, document.createTextNode(' '), rest, document.createTextNode(' '), go);
+  } else if (st.kind !== 'ready') {
     const lead = el('b');
     lead.textContent = st.kind === 'stopped' ? 'Your Tool has stopped, so answers are not reliable.' : 'Your Tool is still learning, so it is only half running.';
     const go = el('button', 'brain-banner-go'); go.type = 'button'; go.textContent = 'See What Is Left';
@@ -4354,7 +4375,7 @@ async function keepTurn(slot, q, body, into) {
       if (error) throw error;
       if (!data?.ok) throw new Error(data?.note ?? data?.reason ?? 'no reason was given');
       into.chat = data.chat_id;
-      if (workOrder && into === workOrder.keep) workChat = data.chat_id;
+      if ((workOrder && into === workOrder.keep) || into.continues) workChat = data.chat_id;   // continues: her next question goes on in that chat
       if (!$('#s-work').hidden) loadWork();
       return;
     }
@@ -4756,7 +4777,25 @@ function drawClock() {
   // ONE ROUNDING FOR CREDIT (seat day-one-fixes 2026-11-14, decision 1172 (5), morning-audit-2 fix 5): dollars and cents, as
   // Getting Started and Settings show it (ready.js usd2). SUPERSEDED: whole dollars above $10 here, cents there.
   const money = (n) => { const x = Number(n); return Number.isFinite(x) ? '$' + x.toFixed(2) : 'not read'; };
-  btn.addEventListener('click', () => ask('What has the Tool cost this month, and for what?'));
+  // ONE CHAT FOR THE CREDIT BADGE (seat fix-four-bugs, go#4, 2026-12-12). SUPERSEDED: each press asked into whatever was open, so
+  // with nothing open every press made a new chat titled the same, five in Work by 11-30. Now a press opens the chat the badge
+  // already has (found by its subject, tool:costs; before it has one, the latest chat still titled with the old question) and asks
+  // again inside it, so the figures are today's and the chat is one. work_keep's own find-or-make by subject keeps it one.
+  // Old same-titled chats are left where they are; nothing is deleted.
+  const COSTS_Q = 'What has the Tool cost this month, and for what?';
+  const COSTS = { chat: null, about: 'tool:costs', title: 'What the Tool Has Cost', continues: true };
+  btn.addEventListener('click', async () => {
+    if (asking) return;
+    // read on every press (one call), so a chat she deleted since is never asked into; no catch on the rpc object (it has none)
+    let chats = [];
+    try { const { data } = await sb.rpc('work_list'); chats = (data && data.ok && data.chats) || []; } catch (_) { chats = []; }
+    const mine = chats.find((c) => c.about === COSTS.about)
+      || chats.filter((c) => !c.about && String(c.title || '').startsWith('What has the Tool cost this month'))
+        .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0];
+    COSTS.chat = mine ? mine.id : null;
+    if (COSTS.chat) await openChat(COSTS.chat); else newChat(null);
+    ask(COSTS_Q, null, COSTS);
+  });
   async function read() {
     const r = await askBody({ costs: true });
     if (!r || r.ok !== true || !r.costs) { wrap.hidden = true; return; }
