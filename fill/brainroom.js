@@ -28,7 +28,7 @@
 // room read again after 20 seconds, up to 5 times in a row.
 
 import { filesBlock, understandProgress, busy } from './brainpress.js?v=2026-11-14-day-one-fixes-3';   // the files press and the reading's progress (seat brain-status-2; understandBlock retired here by seat audit-fix-screen)
-const READY_FOR_STEP = './ready.js?v=2026-11-19-foundation-hygiene-2';   // the same module instance lens.js loads (step 4 opens there)
+const READY_FOR_STEP = './ready.js?v=2026-12-12-fix-four-bugs';   // the same module instance lens.js loads (step 4 opens there)
 import { drawToday } from './today.js?v=2026-11-14-day-one-fixes-3';   // Today: what came in and whether the Tool is keeping up (seat keeping-up, decision 1176)
 
 let C = null;   // { sb, el, $, askBody, isOwner, viewDeps, readSources, drawGroup, aiBlocks, door, goto, openAdd, closeAdd, connectSystem, me }
@@ -299,7 +299,11 @@ export function brainState(R) {
   const step = st.findIndex((s) => s.state !== 'done');
   const H = R.health;
   if (H && H.overall === 'stopped') return { kind: 'stopped', word: 'Stopped: answers are not reliable', step: step < 0 ? 4 : step + 1, need: needN };
-  if (needN) return { kind: 'needs', word: 'Needs you (' + needN + ')', step: step < 0 ? 4 : step + 1, need: needN };
+  // WHICH ONE NEEDS HER (seat fix-four-bugs, go#4, 2026-12-12): the banner names the connection(s) that need a press, and says
+  // the Tool is still learning only when a step really is not done (learning). SUPERSEDED: 'needs' carried a count only, so the
+  // banner fell back to "still learning, only half running" while the Brain said Ready.
+  if (needN) return { kind: 'needs', word: 'Needs you (' + needN + ')', step: step < 0 ? 4 : step + 1, need: needN, learning: step >= 0,
+    items: needList(R).map((r) => ({ name: r.name || '', grp: r.grp || '', line: r.line || '' })) };
   if (step < 0) return { kind: 'ready', word: 'Ready', step: 4, need: 0 };
   return { kind: 'learning', word: 'Learning'   /* SUPERSEDED 2026-11-13 (seat setup-polish, decision 1150.1): Learning, step N of 4 in the header beside Getting started's Step N of 5; the Brain page's own road keeps its four steps */, step: step + 1, need: 0 };
 }
