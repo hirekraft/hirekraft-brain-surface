@@ -1532,10 +1532,17 @@ function stageProviders(groupKey, p) {
 function stageNotWired(stage, o) {
   const n = el("div", "notice flagged");
   // tidy-truth 2026-10-24: Google Calendar and Google Contacts were offered here as "not built" although seat
-  // calendar-contacts reads them through each person's Google sign-in (google.js, on Systems). Say where it is.
+  // calendar-contacts reads them through each person's Google sign-in. Say where it is.
+  // seat fix-connection (go#5, 2026-12-14): the sign-in is drawn on the Calendar tab (google.js drawGoogleSignin, lensKey
+  // 'calendar'); there is no Systems tab any more, so this pointed nowhere. SUPERSEDED: "Open Systems and sign in under Your
+  // calendar and contacts". Now it names the Calendar tab and a button opens it.
   if (o.via === "google") {
-    n.innerHTML = `<b>${escape(o.name)} is read through your Google sign-in.</b> Open Systems and sign in under `
-      + `Your calendar and contacts. Each person signs in for their own calendar and address book, which only they see.`;
+    n.innerHTML = `<b>${escape(o.name)} is read through your Google sign-in.</b> Sign in on the Calendar tab, under `
+      + `Your Calendar and Contacts. Each person signs in for their own calendar and address book, which only they see. `;
+    const go = el("button", "go");
+    go.type = "button"; go.textContent = "Open the Calendar Tab";
+    go.addEventListener("click", () => { userMoved = true; goTab("calendar"); });
+    n.appendChild(go);
     stage.appendChild(n);
     return;
   }
@@ -4015,7 +4022,10 @@ function drawEngine(st) {
       if (GRP[it.grp]) { const g = el('span'); g.textContent = GRP[it.grp]; parts.push(g); }
       if (it.name) { const n = el('span'); n.setAttribute('translate', 'no'); n.textContent = ' (' + it.name + ')'; parts.push(n); }
       if (it.line) { const l = el('span'); l.textContent = it.line; parts.push(document.createTextNode(': '), l); }
-      parts.push(document.createTextNode('.'));
+      // seat fix-connection (go#5): the Brain's lines end in their own period ("Not connected."), so a second one is added only
+      // when the line has none (Alex's screen 2026-12-13 read "Not connected..").
+      const endsDone = it.line && ['.', '!', '?'].includes(String(it.line).trim().slice(-1));
+      if (!endsDone) parts.push(document.createTextNode('.'));
     }
     const go = el('button', 'brain-banner-go'); go.type = 'button'; go.textContent = 'Fix It on the Brain';
     go.addEventListener('click', () => { userMoved = true; goTab('brain'); });
