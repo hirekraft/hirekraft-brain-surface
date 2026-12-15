@@ -1,6 +1,8 @@
 // fill/chats.js: the Chats tab (seat chat-import, 2026-10-10; decision cb1a7115). Your chats by subject: seat chats-subjects, 2026-10-29,
 // decision 1037 (see the block YOUR CHATS, BY SUBJECT below).
-// Bring in chats from outside chatbots. PRIVATE BY DEFAULT; "Share with the company" is explicit and reversible.
+// Bring in chats from outside chatbots. BUSINESS CHATS OPEN TO THE OWNER, PERSONAL ONES PRIVATE (seat chats-current, 2026-12-15, decision 1232,
+// superseding "private by default" of 2026-10-10): the Tool's mark rides with each keep, the person can change it (chat_mark), and the brain's
+// one door decides. "Share with the company" is explicit and reversible, as before.
 // Three ways in, one tab: export-and-pick, paste, forward (email yourself "keep this"); plus the
 // "Connect your own Claude" panel (#chats-connector) that seat chat-connector fills.
 // THE EXPORT FILE NEVER LEAVES HER COMPUTER: it is opened here, in the browser. Only ticked chats are sent
@@ -145,7 +147,7 @@ function build(root) {
   root.innerHTML = "";
   const mine = part(root, "mine", "Your Chats", null);
   const host = part(root, "bring", "Bring In a Chat", null, true);
-  host.appendChild(el("p", "sub-what", "Bring in the thinking you did in your own Claude or ChatGPT. Chats you bring in are private to you until you share them with the company."));
+  host.appendChild(el("p", "sub-what", "Bring in the thinking you did in your own Claude or ChatGPT. Chats that look like business are visible to the owner; personal ones stay private to you until you share them."));
 
   // export and pick
   const ex = el("details", "chats-way"); ex.open = true;
@@ -157,7 +159,7 @@ function build(root) {
   const input = el("input"); input.type = "file"; input.accept = ".zip,.json"; input.hidden = true;
   drop.appendChild(input);
   ex.appendChild(drop);
-  ex.appendChild(el("p", "quiet", "Only the chats you check are kept. Chats already in the Tool are marked and skipped. The rest never leave your computer. To mark them business or personal, the Tool reads each title and its first lines; nothing of that is kept."));
+  ex.appendChild(el("p", "quiet", "Only the chats you check are kept. Drop a newer export any time: chats with new messages get only those messages added, and unchanged chats are skipped. The rest never leave your computer. To mark them business or personal, the Tool reads each title and its first lines; nothing of that is kept."));
   const pickSaid = el("div"); pickSaid.id = "chats-pick-said";
   const pick = el("div"); pick.id = "chats-pick";
   ex.appendChild(pickSaid); ex.appendChild(pick);
@@ -280,6 +282,8 @@ async function openExport(file, pick, pickSaid) {
     lab.append(cb, txt); li.appendChild(lab); ul.appendChild(li); boxes.push(cb);
   });
   const go = el("button", "go", "Keep the Checked Chats"); go.type = "button";
+  // SAID BEFORE KEEP (decision 1232): who will see what she keeps.
+  const who = el("p", "quiet", "Chats marked business are visible to the owner. Personal ones stay private to you. You can mark any chat personal later.");
   const count = () => { const n = boxes.filter((b) => b.checked).length; go.textContent = n ? `Keep ${n} checked chat${n === 1 ? "" : "s"}` : "Keep the Checked Chats"; go.disabled = !n; };
   boxes.forEach((b) => b.addEventListener("change", count)); count();
   // CHECK ALL (Alex 2026-10-11: a long export should not need one click per chat). Only chats not yet in the
@@ -295,27 +299,44 @@ async function openExport(file, pick, pickSaid) {
   noneB.addEventListener("click", () => { boxes.forEach((b) => { b.checked = false; }); count(); });
   bizB.addEventListener("click", () => { open().forEach((b) => { b.checked = marks.get(Number(b.dataset.i)) === "business"; }); count(); });
   bar.append(allB, bizB, noneB);
-  pick.append(bar, ul, go);
-  go.addEventListener("click", () => keepTicked(boxes, go, pickSaid));
+  pick.append(bar, ul, who, go);
+  go.addEventListener("click", () => keepTicked(boxes, go, pickSaid, marks, already));
 
   const cf = parsed[0]?.came_from;
   const kn = await call({ action: "known", came_from: cf, refs: parsed.map((c) => c.ref).filter(Boolean) });
   const have = new Set(kn?.ok ? kn.kept : []);
-  let already = 0;
-  // ONLY WHAT IS MISSING IS LISTED (Alex 2026-10-11 19:49: "couldn't it just show only what is missing").
+  const tails = new Map((kn?.ok && Array.isArray(kn.have) ? kn.have : []).map((h) => [h.ref, h]));
+  let already = 0, grown = 0, changed = 0;
+  // ONLY WHAT IS MISSING IS LISTED (Alex 2026-10-11 19:49: "couldn't it just show only what is missing"). KEPT CURRENT (seat
+  // chats-current, 2026-12-15, decision 1232): a chat she already has that grew is listed as Has new messages, checked, and only
+  // its new messages are sent (c.after, c.anchor); unchanged ones stay hidden and are skipped. Until today every chat she already
+  // had was hidden, so a grown chat never updated.
   const keptRows = [];
   boxes.forEach((b) => {
     const c = parsed[Number(b.dataset.i)];
-    if (c.ref && have.has(c.ref)) {
-      already++; b.checked = false; b.disabled = true;
-      const node = pick.querySelector(`[data-mark="${b.dataset.i}"]`);
-      if (node) { node.dataset.kept = "1"; node.textContent = "Already in the Tool."; }
-      const li = b.closest("li"); if (li) { li.hidden = true; keptRows.push(li); }
+    if (!(c.ref && have.has(c.ref))) return;
+    const st = stateOf(c, tails.get(c.ref));
+    const node = pick.querySelector(`[data-mark="${b.dataset.i}"]`);
+    const line = el("div", "a-detail");
+    if (st.state === "grown") {
+      grown++; c.after = st.after; c.anchor = st.anchor; b.checked = true;
+      line.textContent = `Has new messages: ${st.added} new since it was kept. Only those are added.`;
+      if (node) node.before(line);
+      return;
     }
+    if (st.state === "changed") {
+      changed++; b.checked = false;
+      line.textContent = "Changed in Claude since it was kept. Keeping it again replaces the kept copy; the earlier one stays as a version.";
+      if (node) node.before(line);
+      return;
+    }
+    already++; b.checked = false; b.disabled = true;
+    if (node) { node.dataset.kept = "1"; node.textContent = "Already in the Tool, unchanged."; }
+    const li = b.closest("li"); if (li) { li.hidden = true; keptRows.push(li); }
   });
   if (already) {
     const line = el("p", "quiet");
-    line.appendChild(document.createTextNode(`${already} chat${already === 1 ? " is" : "s are"} already in the Tool and not listed. `));
+    line.appendChild(document.createTextNode(`${already} chat${already === 1 ? " is" : "s are"} already in the Tool, unchanged, and not listed. `));
     const sh = el("button", "go ghost", "Show Them"); sh.type = "button";
     sh.addEventListener("click", () => { const show = sh.textContent === "Show Them"; keptRows.forEach((li) => { li.hidden = !show; }); sh.textContent = show ? "Hide Them" : "Show Them"; });
     line.appendChild(sh);
@@ -332,27 +353,53 @@ async function openExport(file, pick, pickSaid) {
     if (m && m.mark) marks.set(Number(node.dataset.mark), m.mark);
     node.textContent = !m ? "Not marked; decide yourself." : m.mark ? `Looks ${m.mark === "business" ? "like business" : "personal"}: ${m.why}` : m.why;
   });
-  const fresh = parsed.length - already;
-  said(pickSaid, `${parsed.length} chats found${already ? `: ${already} already in the Tool, ${fresh} new` : ""}. ${fresh ? "Check the ones to keep." : "Nothing new to keep."}${r.ok ? "" : " (They could not be marked: " + (r.note || "no reason given") + ")"}${kn?.ok ? "" : " (Could not check which are already in the Tool; any you keep twice are skipped.)"}`);
+  const fresh = parsed.length - already - grown - changed;
+  const parts = [];
+  if (already) parts.push(`${already} already in the Tool, unchanged`);
+  if (grown) parts.push(`${grown} with new messages`);
+  if (changed) parts.push(`${changed} changed in Claude`);
+  if (parts.length) parts.push(`${fresh} new`);
+  said(pickSaid, `${parsed.length} chats found${parts.length ? ": " + parts.join(", ") : ""}. ${fresh || grown || changed ? "Check the ones to keep." : "Nothing new to keep."}${r.ok ? "" : " (They could not be marked: " + (r.note || "no reason given") + ")"}${kn?.ok ? "" : " (Could not check which are already in the Tool; any you keep twice are skipped.)"}`);
 }
 
-async function keepTicked(boxes, go, pickSaid) {
-  const picks = boxes.filter((b) => b.checked).map((b) => parsed[Number(b.dataset.i)]);
+// WHERE A CHAT SHE ALREADY HAS STANDS (seat chats-current, decision 1232). h is what the Tool keeps: its message count n and the last
+// kept message's fingerprint fp (length in characters, then the first 40; the brain's chat_msg_fp). Grown: the export holds every kept
+// message up to the last one, then more; only those are sent. Unchanged: the same count and the same last message. Anything else
+// (a message edited in Claude, a summary kept) is changed. Exported for the offline harness.
+export function msgFp(m) { const t = [...String(m?.text ?? "")]; return t.length + ":" + t.slice(0, 40).join(""); }
+export function stateOf(c, h) {
+  if (!h || !Number(h.n)) return { state: "changed" };
+  const n = Number(h.n), msgs = c.messages || [];
+  if (h.exact === false || msgs.length < n || msgFp(msgs[n - 1]) !== h.fp) return { state: "changed" };
+  if (msgs.length === n) return { state: "unchanged" };
+  return { state: "grown", after: n, anchor: h.fp, added: msgs.length - n };
+}
+
+async function keepTicked(boxes, go, pickSaid, marks, unchanged) {
+  const picks = boxes.filter((b) => b.checked).map((b) => ({ ...parsed[Number(b.dataset.i)], mark: marks.get(Number(b.dataset.i)) || null }));
   go.disabled = true;
   // The working sign beside the button she pressed, with the count and a thin bar (seat conversation-panel).
   const w = el("p", "working"); const wt = el("span"); const bar = el("span", "working-bar"); const fill = el("span");
   bar.appendChild(fill); w.append(wt, bar); go.after(w);
-  let kept = 0, dup = 0; const failed = [];
+  let kept = 0, dup = 0, grew = 0, added = 0, biz = 0; const failed = [];
   for (let k = 0; k < picks.length; k++) {
     const c = picks[k];
     said(pickSaid, `Keeping ${k + 1} of ${picks.length}.`);
     go.textContent = `Keeping ${k + 1} of ${picks.length}...`;
     wt.textContent = `Keeping ${k + 1} of ${picks.length}`; fill.style.width = `${Math.round((k / picks.length) * 100)}%`;
-    const r = await call({ action: "keep", came_from: c.came_from, title: c.title, started_at: c.started_at, exact: true, origin_ref: c.ref, messages: c.messages });
-    if (r.ok && r.duplicate) dup++; else if (r.ok) kept++; else failed.push(`${c.title || "Untitled chat"}: ${r.note || r.reason}`);
+    // A GROWN CHAT SENDS ONLY ITS NEW MESSAGES (after, anchor); the brain adds them after the kept ones, word for word.
+    const body = { action: "keep", came_from: c.came_from, title: c.title, started_at: c.started_at, exact: true, origin_ref: c.ref, mark: c.mark };
+    const r = await call(c.after ? { ...body, after: c.after, anchor: c.anchor, messages: c.messages.slice(c.after) } : { ...body, messages: c.messages });
+    if (r.ok && r.duplicate) dup++;
+    else if (r.ok && r.updated) { grew++; added += Number(r.changed?.added_at_end ?? r.sent_messages ?? 0); if (c.mark === "business") biz++; }
+    else if (r.ok) { kept++; if (c.mark === "business") biz++; }
+    else failed.push(`${c.title || "Untitled chat"}: ${r.note || r.reason}`);
   }
-  const parts = [`Kept ${kept} chat${kept === 1 ? "" : "s"}, private to you.`];
+  const parts = [`Kept ${kept} new chat${kept === 1 ? "" : "s"}.`];
+  if (grew) parts.push(`Added ${added} new message${added === 1 ? "" : "s"} to ${grew} chat${grew === 1 ? "" : "s"} you already had.`);
   if (dup) parts.push(`${dup} ${dup === 1 ? "was" : "were"} already kept.`);
+  if (unchanged) parts.push(`${unchanged} unchanged ${unchanged === 1 ? "chat was" : "chats were"} skipped.`);
+  if (kept || grew) parts.push(biz ? `${biz} marked business ${biz === 1 ? "is" : "are"} visible to the owner; the rest are private to you.` : "They are private to you.");
   if (failed.length) parts.push(`${failed.length} not kept: ${failed.join("; ")}`);
   w.remove();
   said(pickSaid, parts.join(" "), failed.length > 0);
@@ -564,7 +611,8 @@ async function openItem(c) {
   meta.append(r.mine ? el("span", null, "Saved by you") : txt("span", null, r.brought_by || "", true), document.createTextNode(" · "),
     txt("span", null, day(r.started_at || r.brought_in_at), true), document.createTextNode(" · "),
     r.kind === "document" ? el("span", null, "A Document") : r.exact ? el("span", null, `${(r.messages || []).length} messages, whole`) : el("span", null, "Only a Summary"),
-    document.createTextNode(" · "), el("span", null, r.mine ? (r.shared_at ? "Shared with the company" : "Private to you") : "Shared with you"));
+    document.createTextNode(" · "), el("span", null, r.mine ? (r.shared_at ? "Shared with the company" : r.mark === "business" ? "Business: the owner can see it" : "Private to you")
+      : (r.shared_at ? "Shared with you" : "A business chat")));
   v.appendChild(meta);
   if (r.title_written && r.original_title) {
     const p = el("p", "quiet cs-renamed");
@@ -626,11 +674,13 @@ function actions(v, r, c) {
   const whole = btn("go ghost", "Read the Whole Chat");
   const move = btn("go ghost", "Move To");
   row.append(cont, whole, move);
-  let share = null, rm = null;
+  let share = null, rm = null, mk = null;
   if (r.mine) {
     share = btn("go ghost", r.shared_at ? "Stop Sharing" : "Share with the Company");
+    // BUSINESS OR PERSONAL (decision 1232): hers to change; the owner's own chats need no mark, so the owner gets no button.
+    if (r.kind !== "document" && !cs.r?.can_pin) mk = btn("go ghost", r.mark === "business" ? "Mark Personal" : "Mark Business");
     rm = btn("go ghost cs-remove", "Remove");
-    row.append(share, rm);
+    row.append(share, ...(mk ? [mk] : []), rm);
   }
   v.appendChild(row);
   const slot = el("div", "cs-slot"); v.appendChild(slot);
@@ -657,6 +707,11 @@ function actions(v, r, c) {
     slot.innerHTML = ""; slot.appendChild(moveTo(c.t || "chat_import", r.id, r.subject_id));
   });
   if (share) share.addEventListener("click", () => shareFlow(r, share, msg));
+  if (mk) mk.addEventListener("click", async () => {
+    mk.disabled = true;
+    const s = await rpc("chat_mark", { p_chat: r.id, p_mark: r.mark === "business" ? "personal" : "business" });
+    if (s?.ok) { await drawMine(); openItem({ t: "chat_import", id: r.id }); } else { mk.disabled = false; said(msg, s?.note || "That did not work.", true); }
+  });
   if (rm) rm.addEventListener("click", async () => {
     if (!confirm("Remove this chat? It leaves your list and every answer. It is kept in the archive, not erased.")) return;
     const s = await rpc("chat_remove", { p_chat: r.id });
